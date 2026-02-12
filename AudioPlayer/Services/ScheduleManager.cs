@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Timers;
 using System.Threading.Tasks;
 using Timer = System.Timers.Timer;
@@ -10,8 +11,10 @@ namespace AudioPlayer.Services
 {
     public class ScheduleManager : IScheduleManager, IDisposable
     {
+        private static readonly TimeSpan TriggerWindow = TimeSpan.FromMinutes(1);
         private readonly IScheduleStorage _storage;
         private readonly Timer _checkTimer;
+        private readonly SemaphoreSlim _checkLock = new(1, 1);
         private List<Schedule> _schedules = new();
 
         public event EventHandler<Schedule>? ScheduleTriggered;
@@ -70,40 +73,35 @@ namespace AudioPlayer.Services
 
         private async void CheckSchedules(object? sender, ElapsedEventArgs e)
         {
-            var currentTime = DateTime.Now.TimeOfDay;
-            var currentDate = DateTime.Now.Date;
-
-            foreach (var schedule in _schedules.Where(s => s.IsActive))
+            if (!await _checkLock.WaitAsync(0))
             {
-                var shouldPlay = false;
+                return;
+            }
 
-                if (schedule.IsRepeatDaily)
+            try
+            {
+                var now = e.SignalTime;
+                foreach (var schedule in _schedules.ToList())
                 {
-                    if (schedule.Time == currentTime && 
-                        (!schedule.LastPlayed.HasValue || schedule.LastPlayed.Value.Date < currentDate))
+                    if (!ScheduleTriggerEvaluator.ShouldTrigger(schedule, now, TriggerWindow))
                     {
-                        shouldPlay = true;
+                        continue;
                     }
-                }
-                else
-                {
-                    if (schedule.Time == currentTime && !schedule.LastPlayed.HasValue)
-                    {
-                        shouldPlay = true;
-                    }
-                }
 
-                if (shouldPlay)
-                {
-                    schedule.LastPlayed = DateTime.Now;
+                    schedule.LastPlayed = now;
                     await UpdateScheduleAsync(schedule);
                     ScheduleTriggered?.Invoke(this, schedule);
                 }
+            }
+            finally
+            {
+                _checkLock.Release();
             }
         }
 
         public void Dispose()
         {
+            _checkLock.Dispose();
             _checkTimer?.Dispose();
         }
     }

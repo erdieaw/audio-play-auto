@@ -43,7 +43,11 @@ namespace AudioPlayer.Services
 
                 await PlaySingleFileAsync(filePath, volume, _cancellationTokenSource.Token);
             }
-            _isPlaying = false;
+
+            lock (_lock)
+            {
+                _isPlaying = false;
+            }
         }
 
         private async Task PlaySingleFileAsync(string filePath, int volume, CancellationToken cancellationToken)
@@ -63,6 +67,9 @@ namespace AudioPlayer.Services
                 {
                     await Task.Delay(100, cancellationToken);
                 }
+            }
+            catch (OperationCanceledException)
+            {
             }
             finally
             {
